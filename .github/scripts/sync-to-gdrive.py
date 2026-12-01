@@ -26,15 +26,16 @@ BLOCKED_PATH_PARTS = frozenset({
 BLOCKED_FILENAMES = frozenset({
     ".git-credentials", ".gitleaks.toml", ".gitleaksignore", ".netrc", "_netrc", ".npmrc", ".pypirc", ".yarnrc.yml",
     "git-credentials", "hermes_claude_login_memory.md", "id_dsa", "id_ecdsa",
-    "id_ed25519", "id_rsa", "kubeconfig", "rclone.conf", "secrets.yml", "settings.local.json",
+    "id_ed25519", "id_rsa", "kubeconfig", "rclone.conf", "secrets.yml", "settings.local.json", "token.pickle",
 })
 BLOCKED_NAME = re.compile(
     r"(?:^|[._-])(?:api[._-]?keys?|client[._-]?secrets?|credentials?|"
     r"private[._-]?keys?|service[._-]?accounts?|secrets?|tokens?)"
     r"\.(?:conf|csv|ini|json|toml|tsv|txt|ya?ml)$"
-    r"|^client_secret(?:[_-].+)?\.json$|(?:^|[._-])rclone[^/]*\.conf$"
+    r"|^client_secret(?:[_-].+)?\.json$|(?:^|[._-])rclone[^/]*\.conf$|\.env(?:[._-][^/]*)?$"
     r"|\.(?:key|keystore|log(?:\.\d+)?|p12|pem|pfx|ppk|pyc|pyo|swp|tfstate(?:\.backup)?)$"
-    r"|\.(?:7z|a|class|dll|dylib|exe|gz|jar|o|rar|so(?:\.\d+)*|tar|tgz|xz|zip|zst)$"
+    r"|\.(?:7z|a|apk|bz|bz2|cab|class|crx|deb|dll|dmg|dylib|ear|egg|exe|gz|iso|jar|lz|lz4|"
+    r"nupkg|o|rar|rpm|so(?:\.\d+)*|tar|tbz|tbz2|tgz|txz|war|whl|xpi|xz|zip|zst)$"
 )
 WORKFLOW_ONLY_REPOSITORIES = frozenset({"iqfeed-data", "obsidian-vault", "secrets"})
 WORKFLOW_ONLY_PATHS = frozenset({
@@ -42,11 +43,11 @@ WORKFLOW_ONLY_PATHS = frozenset({
 })
 
 
-def git(*arguments, cwd=None, input_bytes=None, valid_status=(0,)):
+def git(*arguments, cwd=None):
     result = subprocess.run(
-        ["git", *arguments], cwd=cwd, input=input_bytes, capture_output=True,
+        ["git", *arguments], cwd=cwd, capture_output=True,
     )
-    if result.returncode not in valid_status:
+    if result.returncode:
         raise ValueError(f"git {arguments[0]} failed with exit code {result.returncode}")
     return result.stdout
 
@@ -138,11 +139,9 @@ def stage_snapshot(root, staging, repository):
                 continue
         candidates[raw_path] = source
 
-    # --no-index lets Git apply actual ignore files to force-added paths, too.
+    # Apply repository .gitignore rules to force-added paths without local-only excludes.
     ignored = set(git(
-        "check-ignore", "--no-index", "-z", "--stdin", cwd=root,
-        input_bytes=b"\0".join(candidates) + (b"\0" if candidates else b""),
-        valid_status=(0, 1),
+        "ls-files", "--cached", "--ignored", "--exclude-per-directory=.gitignore", "-z", cwd=root,
     ).split(b"\0"))
     staged = set()
     for raw_path, source in candidates.items():
